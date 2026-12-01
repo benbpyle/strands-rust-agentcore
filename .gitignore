@@ -1,0 +1,5 @@
+/target/
+/infra/node_modules/
+/infra/cdk.out/
+/infra/cdk-outputs.json
+/response.json

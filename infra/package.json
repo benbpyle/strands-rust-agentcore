@@ -1,0 +1,12 @@
+{
+  "name": "strands-rust-agentcore-infra",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "aws-cdk-lib": "2.249.0",
+    "constructs": "10.6.0"
+  },
+  "devDependencies": {
+    "aws-cdk": "2.1118.0"
+  }
+}
