@@ -7,97 +7,115 @@ use axum::{
 use serde_json::{Value, json};
 use strands::{
     testing::{MockModel, MockTurn},
-    types::{ContentBlock, ToolResultContent, ToolResultStatus, ToolUseBlock},
+    types::{ContentBlock, ToolResultBlock, ToolResultContent, ToolResultStatus, ToolUseBlock},
 };
 use tower::ServiceExt;
 
 use super::app;
 
+fn last_tool_result(request: &strands::ModelRequest) -> &ToolResultBlock {
+    let content = &request.messages.last().unwrap().content;
+    let [ContentBlock::ToolResult(result)] = content.as_slice() else {
+        panic!("Expected one tool result, received {content:?}");
+    };
+    result
+}
+
+fn json_tool_result(result: &ToolResultBlock) -> &Value {
+    assert_eq!(result.status, ToolResultStatus::Success);
+    let [ToolResultContent::Json(output)] = result.content.as_slice() else {
+        panic!("Expected a JSON tool result, received {:?}", result.content);
+    };
+    &output.json
+}
+
 #[tokio::test]
-async fn invocation_passes_real_tool_results_back_to_the_model() {
+async fn diagnoses_failed_import() {
+    const ANSWER: &str = "IMP-1042 finished text extraction, then the Bedrock request timed out before returning a course draft.";
+
     let model = MockModel::new()
         .with_turn(MockTurn::content([ContentBlock::ToolUse(
             ToolUseBlock::new(
-                "get_release",
-                "release_lookup",
-                json!({"release_id": "REL-1042"}),
+                "get_import_status",
+                "status_lookup",
+                json!({"job_id": "imp-1042"}),
             ),
         )]))
         .with_turn(MockTurn::content([ContentBlock::ToolUse(
             ToolUseBlock::new(
-                "get_change_window",
-                "window_lookup",
-                json!({"service": "billing-api", "planned_hour_utc": 16}),
+                "get_import_logs",
+                "log_lookup",
+                json!({"job_id": "IMP-1042"}),
             ),
         )]))
-        .with_turn("REL-1042 is inside the billing-api change window.");
+        .with_turn(ANSWER);
 
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_target(false)
+        .with_ansi(false)
+        .with_test_writer()
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
     let request = Request::post("/invocations")
         .header(CONTENT_TYPE, "application/json")
-        .body(Body::from(include_str!("../examples/release.json")))
+        .body(Body::from(include_str!("../examples/import.json")))
         .unwrap();
     let response = app(Arc::new(model.clone())).oneshot(request).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 8192).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        body["answer"],
-        "REL-1042 is inside the billing-api change window."
-    );
+    assert_eq!(body["answer"], ANSWER);
+    println!("{body}");
 
     let requests = model.requests();
     assert_eq!(requests.len(), 3);
-    for (request, tool_use_id, key, expected) in [
-        (
-            &requests[1],
-            "release_lookup",
-            "planned_hour_utc",
-            json!(16),
-        ),
-        (&requests[2], "window_lookup", "inside_window", json!(true)),
-    ] {
-        let content = &request.messages.last().unwrap().content;
-        let [ContentBlock::ToolResult(result)] = content.as_slice() else {
-            panic!("Expected one tool result, received {content:?}");
-        };
-        assert_eq!(result.tool_use_id, tool_use_id);
-        let [ToolResultContent::Json(output)] = result.content.as_slice() else {
-            panic!("Expected JSON tool output, received {:?}", result.content);
-        };
-        assert_eq!(output.json[key], expected);
-    }
+
+    let status_result = last_tool_result(&requests[1]);
+    assert_eq!(status_result.tool_use_id, "status_lookup");
+    let status = json_tool_result(status_result);
+    assert_eq!(status["job_id"], "IMP-1042");
+    assert_eq!(status["state"], "failed");
+    assert_eq!(status["last_completed_stage"], "text_extraction");
+
+    let logs_result = last_tool_result(&requests[2]);
+    assert_eq!(logs_result.tool_use_id, "log_lookup");
+    let logs = json_tool_result(logs_result);
+    assert_eq!(logs["job_id"], "IMP-1042");
+    let events = logs["events"].as_array().unwrap();
+    assert_eq!(events[1]["stage"], "text_extraction");
+    assert_eq!(events[1]["outcome"], "completed");
+    assert_eq!(events[2]["stage"], "course_draft");
+    assert_eq!(events[2]["outcome"], "failed");
+    assert_eq!(
+        events[2]["detail"],
+        "Bedrock request timed out before a draft was returned."
+    );
 }
 
 #[tokio::test]
-async fn tool_rejects_a_string_hour_and_an_out_of_range_hour() {
-    for hour in [json!("16"), json!(25)] {
-        let model = MockModel::new()
-            .with_turn(MockTurn::content([ContentBlock::ToolUse(
-                ToolUseBlock::new(
-                    "get_change_window",
-                    "invalid_hour",
-                    json!({"service": "billing-api", "planned_hour_utc": hour}),
-                ),
-            )]))
-            .with_turn("I couldn't check the release window.");
+async fn reports_an_unknown_job() {
+    let model = MockModel::new()
+        .with_turn(MockTurn::content([ContentBlock::ToolUse(
+            ToolUseBlock::new(
+                "get_import_status",
+                "unknown_job",
+                json!({"job_id": "IMP-9999"}),
+            ),
+        )]))
+        .with_turn("I couldn't find that import job.");
 
-        super::run_agent(Arc::new(model.clone()), "Check the change window.")
-            .await
-            .unwrap();
+    let answer = super::run_agent(Arc::new(model.clone()), "What happened to IMP-9999?")
+        .await
+        .unwrap();
+    assert_eq!(answer, "I couldn't find that import job.");
 
-        let requests = model.requests();
-        let content = &requests[1].messages.last().unwrap().content;
-        let [ContentBlock::ToolResult(result)] = content.as_slice() else {
-            panic!("Expected an error for planned hour {hour}, received {content:?}");
-        };
-        assert_eq!(result.tool_use_id, "invalid_hour");
-        assert_eq!(
-            result.status,
-            ToolResultStatus::Error,
-            "planned hour {hour}"
-        );
-    }
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    let result = last_tool_result(&requests[1]);
+    assert_eq!(result.status, ToolResultStatus::Success);
+    assert_eq!(result.content, [ToolResultContent::text("null")]);
 }
 
 #[tokio::test]

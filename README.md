@@ -1,6 +1,6 @@
 # Strands in Rust on Amazon Bedrock AgentCore
 
-A release assistant built with the Strands Harness SDK for Rust (`strands` 0.1.0 developer preview), Axum, and Amazon Nova Lite. Ask it about a fictional release and it can look up the release record and check whether the scheduled hour falls inside the service's change window.
+A syllabus import troubleshooter built with the Strands Harness SDK for Rust (`strands` 0.1.0 developer preview), Axum, and Amazon Nova Lite. Ask why a fictional import failed. The agent looks up the job, reads its events, and explains where processing stopped.
 
 ```mermaid
 flowchart LR
@@ -12,7 +12,7 @@ flowchart LR
     SDK <--> Tools[Read-only Rust tools]
 ```
 
-The tools read fixtures compiled into the binary. `get_release` returns the canonical service name and its planned UTC hour. `get_change_window` takes those values and applies an inclusive start and exclusive end. Each request creates a fresh agent with its own conversation and reuses the model client. The server returns one JSON response after the loop finishes.
+`get_import_status` returns the job state and the last completed stage. `get_import_logs` returns the job's events in order. Both tools read fictional fixtures compiled into the binary. Each HTTP request creates a fresh agent, reuses the model client, and returns one JSON response after the loop finishes.
 
 ## Test without AWS credentials
 
@@ -20,9 +20,10 @@ Install Rust via [rustup](https://rustup.rs/). The toolchain file selects Rust 1
 
 ```sh
 cargo test --locked
+cargo test --locked diagnoses_failed_import -- --nocapture
 ```
 
-The SDK's mock model makes two scripted tool calls. The HTTP test verifies that the agent passes the actual fixture results back to the model before returning an answer. Other tests cover the health endpoint, empty prompts, and invalid tool arguments such as `"16"` and `25` for the planned hour.
+The HTTP test uses a scripted model to call both Rust tools and verifies the actual fixture data the agent sends back. The second command prints the log lines and final response from that run. The model turns and the answer are scripted for this test.
 
 ## Run locally with Bedrock
 
@@ -34,16 +35,18 @@ export AWS_REGION=us-east-1
 cargo run --locked
 ```
 
-From another terminal in the repository root, try the health check and ask about `REL-1042`.
+From another terminal in the repository root, try the health check and ask about `IMP-1042`.
 
 ```sh
 curl --fail-with-body http://127.0.0.1:8080/ping
 curl --fail-with-body http://127.0.0.1:8080/invocations \
   -H 'Content-Type: application/json' \
-  --data-binary @examples/release.json
+  --data-binary @examples/import.json
 ```
 
-The answer should mention the invoice-generation retry change and that 16:00 UTC is inside the billing API's 14:00–18:00 UTC window. The wording can vary. `REL-1043` exercises an outside-window result, and an unknown ID exercises missing data. `/ping` checks that the process is serving requests. `/invocations` calls Bedrock and uses model tokens.
+The answer should say that text extraction completed and the Bedrock request timed out before producing a course draft. Try `IMP-1043` for an import that's ready for review, or `IMP-9999` for a missing job. `/ping` checks that the process is serving requests. `/invocations` calls Bedrock and uses model tokens.
+
+Watch the server terminal for the agent's own logs. The Strands hooks record the outcome of each model call and the name, call ID, and outcome of each tool call. A request ID ties the lines together. The invocation summary includes wall-clock time and the SDK's reported model latency and tool execution time.
 
 ## Deploy to AgentCore Runtime
 
@@ -66,13 +69,13 @@ aws bedrock-agentcore invoke-agent-runtime \
   --agent-runtime-arn "$RUNTIME_ARN" \
   --content-type application/json \
   --accept application/json \
-  --payload fileb://examples/release.json \
+  --payload fileb://examples/import.json \
   response.json
 
 cat response.json
 ```
 
-The same request file goes to `/invocations` in both environments. AgentCore supplies the authenticated runtime endpoint and execution credentials. Axum serves the container on `0.0.0.0:8080` with `GET /ping` and `POST /invocations`. See the [AgentCore HTTP contract](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-http-protocol-contract.html).
+The same request file goes to `/invocations` in both environments. Axum serves `GET /ping` and `POST /invocations` on `0.0.0.0:8080`. Look for the model and tool events in the runtime's standard logs in CloudWatch. [AgentCore HTTP contract](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-http-protocol-contract.html) · [View AgentCore runtime logs](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-view.html)
 
 ## Clean up
 

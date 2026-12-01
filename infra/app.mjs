@@ -12,7 +12,7 @@ const stack = new Stack(app, "StrandsRustAgentCore", {
   },
 });
 
-const runtimeName = "strands_rust_release_assistant";
+const runtimeName = "strands_rust_import_troubleshooter";
 const modelId = "amazon.nova-lite-v1:0";
 const contextDir = fileURLToPath(new URL("../", import.meta.url));
 const image = new DockerImageAsset(stack, "AgentImage", {
