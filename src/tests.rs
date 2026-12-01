@@ -7,11 +7,20 @@ use axum::{
 use serde_json::{Value, json};
 use strands::{
     testing::{MockModel, MockTurn},
+    tools::STRUCTURED_OUTPUT_TOOL_NAME,
     types::{ContentBlock, ToolResultBlock, ToolResultContent, ToolResultStatus, ToolUseBlock},
 };
 use tower::ServiceExt;
 
 use super::app;
+
+fn answer_turn(answer: &str) -> MockTurn {
+    MockTurn::content([ContentBlock::ToolUse(ToolUseBlock::new(
+        STRUCTURED_OUTPUT_TOOL_NAME,
+        "final_answer",
+        json!({"answer": answer}),
+    ))])
+}
 
 fn last_tool_result(request: &strands::ModelRequest) -> &ToolResultBlock {
     let content = &request.messages.last().unwrap().content;
@@ -48,7 +57,7 @@ async fn diagnoses_failed_import() {
                 json!({"job_id": "IMP-1042"}),
             ),
         )]))
-        .with_turn(ANSWER);
+        .with_turn(answer_turn(ANSWER));
 
     let subscriber = tracing_subscriber::fmt()
         .without_time()
@@ -104,12 +113,12 @@ async fn reports_an_unknown_job() {
                 json!({"job_id": "IMP-9999"}),
             ),
         )]))
-        .with_turn("I couldn't find that import job.");
+        .with_turn(answer_turn("I couldn't find that import job."));
 
     let answer = super::run_agent(Arc::new(model.clone()), "What happened to IMP-9999?")
         .await
         .unwrap();
-    assert_eq!(answer, "I couldn't find that import job.");
+    assert_eq!(answer.answer, "I couldn't find that import job.");
 
     let requests = model.requests();
     assert_eq!(requests.len(), 2);

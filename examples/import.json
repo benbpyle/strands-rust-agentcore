@@ -1,3 +1,3 @@
 {
-  "prompt": "Why did syllabus import IMP-1042 fail? Tell me which stage completed and what the logs say happened next."
+  "prompt": "For syllabus import IMP-1042, what was the last completed stage and why did the next stage fail? Use one sentence for the last completed stage and one sentence for the failure recorded in the job logs."
 }

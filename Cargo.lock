@@ -2829,6 +2829,7 @@ name = "strands-rust-agentcore"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "schemars",
  "serde",
  "serde_json",
  "strands",

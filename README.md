@@ -46,7 +46,7 @@ curl --fail-with-body http://127.0.0.1:8080/invocations \
 
 The answer should say that text extraction completed and the Bedrock request timed out before producing a course draft. Try `IMP-1043` for an import that's ready for review, or `IMP-9999` for a missing job. `/ping` checks that the process is serving requests. `/invocations` calls Bedrock and uses model tokens.
 
-Watch the server terminal for the agent's own logs. The Strands hooks record the outcome of each model call and the name, call ID, and outcome of each tool call. A request ID ties the lines together. The invocation summary includes wall-clock time and the SDK's reported model latency and tool execution time.
+Watch the server terminal for the agent's own logs. The Strands hooks record the outcome of each model call and the name, call ID, and outcome of each tool call. A request ID ties the lines together. The SDK's `strands_structured_output` tool validates the answer against the Rust schema before the handler returns it as JSON. The invocation summary includes wall-clock time and the SDK's reported model latency and tool execution time.
 
 ## Deploy to AgentCore Runtime
 
@@ -76,6 +76,8 @@ cat response.json
 ```
 
 The same request file goes to `/invocations` in both environments. Axum serves `GET /ping` and `POST /invocations` on `0.0.0.0:8080`. Look for the model and tool events in the runtime's standard logs in CloudWatch. [AgentCore HTTP contract](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-http-protocol-contract.html) · [View AgentCore runtime logs](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-view.html)
+
+Allow several minutes for CloudFormation to finish creating or updating the runtime when AgentCore uses platform V2. It prepares a snapshot before the runtime becomes ready. [AgentCore platform versions](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-how-it-works.html)
 
 ## Clean up
 
