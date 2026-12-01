@@ -7,7 +7,7 @@ use axum::{
 use serde_json::{Value, json};
 use strands::{
     testing::{MockModel, MockTurn},
-    types::{ContentBlock, ToolResultContent, ToolUseBlock},
+    types::{ContentBlock, ToolResultContent, ToolResultStatus, ToolUseBlock},
 };
 use tower::ServiceExt;
 
@@ -66,6 +66,37 @@ async fn invocation_passes_real_tool_results_back_to_the_model() {
             panic!("Expected JSON tool output, received {:?}", result.content);
         };
         assert_eq!(output.json[key], expected);
+    }
+}
+
+#[tokio::test]
+async fn tool_rejects_a_string_hour_and_an_out_of_range_hour() {
+    for hour in [json!("16"), json!(25)] {
+        let model = MockModel::new()
+            .with_turn(MockTurn::content([ContentBlock::ToolUse(
+                ToolUseBlock::new(
+                    "get_change_window",
+                    "invalid_hour",
+                    json!({"service": "billing-api", "planned_hour_utc": hour}),
+                ),
+            )]))
+            .with_turn("I couldn't check the release window.");
+
+        super::run_agent(Arc::new(model.clone()), "Check the change window.")
+            .await
+            .unwrap();
+
+        let requests = model.requests();
+        let content = &requests[1].messages.last().unwrap().content;
+        let [ContentBlock::ToolResult(result)] = content.as_slice() else {
+            panic!("Expected an error for planned hour {hour}, received {content:?}");
+        };
+        assert_eq!(result.tool_use_id, "invalid_hour");
+        assert_eq!(
+            result.status,
+            ToolResultStatus::Error,
+            "planned hour {hour}"
+        );
     }
 }
 

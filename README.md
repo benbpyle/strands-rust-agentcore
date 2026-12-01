@@ -22,7 +22,7 @@ Install Rust via [rustup](https://rustup.rs/). The toolchain file selects Rust 1
 cargo test --locked
 ```
 
-The SDK's mock model makes two scripted tool calls. The HTTP test verifies that the agent passes the actual fixture results back to the model before returning an answer. A second test covers the health endpoint and empty prompts.
+The SDK's mock model makes two scripted tool calls. The HTTP test verifies that the agent passes the actual fixture results back to the model before returning an answer. Other tests cover the health endpoint, empty prompts, and invalid tool arguments such as `"16"` and `25` for the planned hour.
 
 ## Run locally with Bedrock
 
